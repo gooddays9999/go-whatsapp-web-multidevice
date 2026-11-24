@@ -1018,10 +1018,21 @@ func (s *Service) scheduleReconnectWithMode(accountID, reason string, recycle bo
 			return
 		}
 
+		queueCtx, cancelQueue := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancelQueue()
+		reserved, release, err := s.reserveBackgroundConnect(queueCtx, accountID)
+		if err != nil {
+			logrus.WithFields(logrus.Fields{"account_id": accountID, "reason": reason}).
+				Debug("scheduled WhatsApp reconnect deferred before account load")
+			return
+		}
+		defer release()
+		if s.isExplicitOffline(accountID) {
+			return
+		}
 		timeout := s.connectTimeout()
-		ctx, cancel := context.WithTimeout(context.Background(), timeout+5*time.Second)
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(reserved), timeout+5*time.Second)
 		defer cancel()
-		var err error
 		var scoped context.Context
 		if recycle {
 			err = s.recycleAccountClient(ctx, accountID)

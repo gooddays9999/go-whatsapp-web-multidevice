@@ -62,6 +62,7 @@ type Service struct {
 	historyRecoverySlot  sync.Mutex
 	restoring            bool
 	reconnectSlots       chan struct{}
+	connectAttempts      sync.Map
 	statusSendSlots      chan struct{}
 	historySyncSlots     chan struct{}
 	statusSendMu         sync.Mutex
