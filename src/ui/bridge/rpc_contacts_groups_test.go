@@ -212,11 +212,16 @@ func (s *checkNumberUserUsecaseStub) IsOnWhatsApp(ctx context.Context, request d
 
 type joinGroupUsecaseStub struct {
 	domainGroup.IGroupUsecase
-	joinGroupWithLink func(context.Context, domainGroup.JoinGroupWithLinkRequest) (string, error)
+	joinGroupWithLink    func(context.Context, domainGroup.JoinGroupWithLinkRequest) (string, error)
+	getGroupInfoFromLink func(context.Context, domainGroup.GetGroupInfoFromLinkRequest) (domainGroup.GetGroupInfoFromLinkResponse, error)
 }
 
 func (s *joinGroupUsecaseStub) JoinGroupWithLink(ctx context.Context, request domainGroup.JoinGroupWithLinkRequest) (string, error) {
 	return s.joinGroupWithLink(ctx, request)
+}
+
+func (s *joinGroupUsecaseStub) GetGroupInfoFromLink(ctx context.Context, request domainGroup.GetGroupInfoFromLinkRequest) (domainGroup.GetGroupInfoFromLinkResponse, error) {
+	return s.getGroupInfoFromLink(ctx, request)
 }
 
 type unexpectedGroupListUserUsecaseStub struct {
@@ -229,7 +234,7 @@ func (s *unexpectedGroupListUserUsecaseStub) MyListGroups(context.Context) (doma
 	return domainUser.MyListGroupsResponse{}, errors.New("unexpected group list lookup")
 }
 
-func TestJoinGroupByLinkReturnsImmediatelyWithoutListingGroups(t *testing.T) {
+func TestJoinGroupByLinkReturnsGroupNameWithoutListingGroups(t *testing.T) {
 	const (
 		inviteLink = "https://chat.whatsapp.com/BqRAIdEh12KGJgZ8Y7kh5L"
 		groupJID   = "120363400001859555@g.us"
@@ -243,6 +248,12 @@ func TestJoinGroupByLinkReturnsImmediatelyWithoutListingGroups(t *testing.T) {
 						t.Fatalf("invite link = %q, want %q", request.Link, inviteLink)
 					}
 					return groupJID, nil
+				},
+				getGroupInfoFromLink: func(_ context.Context, request domainGroup.GetGroupInfoFromLinkRequest) (domainGroup.GetGroupInfoFromLinkResponse, error) {
+					if request.Link != inviteLink {
+						t.Fatalf("group info link = %q, want %q", request.Link, inviteLink)
+					}
+					return domainGroup.GetGroupInfoFromLinkResponse{GroupID: groupJID, Name: " The M Team "}, nil
 				},
 			},
 			UserUsecase: userUsecase,
@@ -262,11 +273,41 @@ func TestJoinGroupByLinkReturnsImmediatelyWithoutListingGroups(t *testing.T) {
 	if err != nil {
 		t.Fatalf("JoinGroupByLink returned error: %v", err)
 	}
-	if !response.GetSuccess() || response.GetGroupId() != groupJID || response.GetGroupName() != "" {
-		t.Fatalf("response = %+v, want successful group ID with empty name", response)
+	if !response.GetSuccess() || response.GetGroupId() != groupJID || response.GetGroupName() != "The M Team" {
+		t.Fatalf("response = %+v, want successful group ID and name", response)
 	}
 	if userUsecase.listCalls != 0 {
 		t.Fatalf("MyListGroups calls = %d, want 0", userUsecase.listCalls)
+	}
+}
+
+func TestJoinGroupByLinkKeepsSuccessWhenGroupNameLookupFails(t *testing.T) {
+	const groupJID = "120363400001859555@g.us"
+	for _, tc := range []struct {
+		name string
+		info domainGroup.GetGroupInfoFromLinkResponse
+		err  error
+	}{
+		{name: "lookup failed", err: errors.New("metadata unavailable")},
+		{name: "different group", info: domainGroup.GetGroupInfoFromLinkResponse{GroupID: "other@g.us", Name: "Wrong group"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := &Service{
+				deps: Dependencies{GroupUsecase: &joinGroupUsecaseStub{
+					joinGroupWithLink: func(context.Context, domainGroup.JoinGroupWithLinkRequest) (string, error) {
+						return groupJID, nil
+					},
+					getGroupInfoFromLink: func(context.Context, domainGroup.GetGroupInfoFromLinkRequest) (domainGroup.GetGroupInfoFromLinkResponse, error) {
+						return tc.info, tc.err
+					},
+				}},
+				accountContextForTest: func(ctx context.Context, _ string) (context.Context, error) { return ctx, nil },
+			}
+			response, err := svc.JoinGroupByLink(context.Background(), &bridgepb.JoinGroupByLinkRequest{AccountId: "364", InviteLink: "https://chat.whatsapp.com/example"})
+			if err != nil || !response.GetSuccess() || response.GetGroupId() != groupJID || response.GetGroupName() != "" {
+				t.Fatalf("response = %+v, err = %v, want successful join without name", response, err)
+			}
+		})
 	}
 }
 

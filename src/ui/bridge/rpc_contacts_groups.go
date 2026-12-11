@@ -28,10 +28,11 @@ import (
 )
 
 const (
-	profilePictureMaxDimension = 640
-	profilePictureMaxBytes     = 100 * 1024
-	groupAvatarLookupTimeout   = 3 * time.Second
-	groupAvatarLookupParallel  = 6
+	profilePictureMaxDimension   = 640
+	profilePictureMaxBytes       = 100 * 1024
+	groupAvatarLookupTimeout     = 3 * time.Second
+	groupAvatarLookupParallel    = 6
+	joinedGroupNameLookupTimeout = 3 * time.Second
 )
 
 func (s *Service) GetContacts(ctx context.Context, req *bridgepb.GetContactsRequest) (*bridgepb.GetContactsResponse, error) {
@@ -786,7 +787,18 @@ func (s *Service) JoinGroupByLink(ctx context.Context, req *bridgepb.JoinGroupBy
 	if err != nil {
 		return &bridgepb.JoinGroupByLinkResponse{Success: false, InviteLink: req.GetInviteLink(), Error: err.Error()}, nil
 	}
-	return &bridgepb.JoinGroupByLinkResponse{Success: true, InviteLink: req.GetInviteLink(), GroupId: groupID}, nil
+	response := &bridgepb.JoinGroupByLinkResponse{Success: true, InviteLink: req.GetInviteLink(), GroupId: groupID}
+	lookupCtx, cancel := context.WithTimeout(scoped, joinedGroupNameLookupTimeout)
+	defer cancel()
+	info, lookupErr := s.deps.GroupUsecase.GetGroupInfoFromLink(lookupCtx, domainGroup.GetGroupInfoFromLinkRequest{Link: req.GetInviteLink()})
+	if lookupErr != nil {
+		logrus.WithError(lookupErr).WithField("group_id", groupID).Warn("Failed to resolve joined group name")
+	} else if info.GroupID != groupID {
+		logrus.WithFields(logrus.Fields{"group_id": groupID, "resolved_group_id": info.GroupID}).Warn("Joined group name lookup returned a different group")
+	} else {
+		response.GroupName = strings.TrimSpace(info.Name)
+	}
+	return response, nil
 }
 
 func (s *Service) changeParticipants(ctx context.Context, accountID, groupJID string, participants []string, action whatsmeow.ParticipantChange) ([]string, []string, string, error) {
