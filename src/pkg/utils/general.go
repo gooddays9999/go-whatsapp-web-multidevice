@@ -419,6 +419,12 @@ func ContainsMention(message string) []string {
 }
 
 func DownloadImageFromURL(url string) ([]byte, string, error) {
+	return downloadImage(url, false)
+}
+func DownloadGIFFromURL(url string) ([]byte, string, error) {
+	return downloadImage(url, true)
+}
+func downloadImage(url string, allowGIF bool) ([]byte, string, error) {
 	client := &http.Client{
 		Timeout: 30 * time.Second,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
@@ -458,6 +464,9 @@ func DownloadImageFromURL(url string) ([]byte, string, error) {
 		".jpeg": true,
 		".png":  true,
 		".webp": true,
+	}
+	if allowGIF {
+		allowedExtensions = map[string]bool{".gif": true}
 	}
 	extension := strings.ToLower(filepath.Ext(fileName))
 	if !allowedExtensions[extension] {

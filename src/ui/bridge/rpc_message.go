@@ -152,11 +152,19 @@ func messageRequestFromBridge(req *bridgepb.SendMessageRequest) (domainSend.Mess
 func (s *Service) sendInteractiveMessage(ctx context.Context, req *bridgepb.SendMessageRequest) (domainSend.GenericResponse, error) {
 	raw := req.GetContent().GetText()
 	var payload struct {
-		ProtoJSON json.RawMessage `json:"protoJson"`
-		ImageURL  string          `json:"imageUrl"`
+		Poll      *domainSend.PollRequest `json:"communityPoll"`
+		ProtoJSON json.RawMessage         `json:"protoJson"`
+		ImageURL  string                  `json:"imageUrl"`
 	}
 	protoJSON := raw
-	if err := json.Unmarshal([]byte(raw), &payload); err == nil && len(payload.ProtoJSON) > 0 {
+	if err := json.Unmarshal([]byte(raw), &payload); err == nil && payload.Poll != nil {
+		if !strings.HasSuffix(req.GetTo(), "@g.us") || len(payload.Poll.Options) < 2 || len(payload.Poll.Options) > 12 {
+			return domainSend.GenericResponse{}, fmt.Errorf("invalid group poll")
+		}
+		payload.Poll.BaseRequest = domainSend.BaseRequest{Phone: req.GetTo()}
+		return s.deps.SendUsecase.SendPoll(ctx, *payload.Poll)
+	}
+	if len(payload.ProtoJSON) > 0 {
 		protoJSON = string(payload.ProtoJSON)
 	}
 	return s.deps.SendUsecase.SendInteractive(ctx, domainSend.InteractiveRequest{
@@ -177,6 +185,14 @@ func (s *Service) SendMedia(ctx context.Context, req *bridgepb.SendMediaRequest)
 	var msgID string
 	switch strings.ToLower(req.GetType()) {
 	case "image":
+		if strings.EqualFold(req.GetMimeType(), "image/gif") && strings.HasSuffix(req.GetTo(), "@g.us") {
+			resp, err := s.deps.SendUsecase.SendVideo(scoped, domainSend.VideoRequest{BaseRequest: domainSend.BaseRequest{Phone: req.GetTo()}, VideoURL: &mediaURL, Caption: req.GetCaption(), GifPlayback: true, SourceGIF: true})
+			if err != nil {
+				return mediaFailed(s, req, err), nil
+			}
+			msgID = resp.MessageID
+			break
+		}
 		resp, err := s.deps.SendUsecase.SendImage(scoped, domainSend.ImageRequest{BaseRequest: domainSend.BaseRequest{Phone: req.GetTo()}, ImageURL: &mediaURL, Caption: req.GetCaption()})
 		if err != nil {
 			return mediaFailed(s, req, err), nil

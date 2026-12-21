@@ -753,6 +753,11 @@ func generateDefaultWaveform() []byte {
 	return waveform
 }
 
+func convertCommunityGIF(ctx context.Context, input, output string) error {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	return exec.CommandContext(ctx, "ffmpeg", "-nostdin", "-v", "error", "-f", "gif", "-i", input, "-an", "-vf", "scale=min(1280\\,iw):-2:force_divisible_by=2,pad=ceil(iw/2)*2:ceil(ih/2)*2", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "+faststart", output).Run()
+}
 func (service serviceSend) SendVideo(ctx context.Context, request domainSend.VideoRequest) (response domainSend.GenericResponse, err error) {
 	err = validations.ValidateSendVideo(ctx, request)
 	if err != nil {
@@ -790,7 +795,17 @@ func (service serviceSend) SendVideo(ctx context.Context, request domainSend.Vid
 	// Determine source of video (URL or uploaded file)
 	if request.VideoURL != nil && *request.VideoURL != "" {
 		// Download video bytes
-		videoBytes, fileName, errDownload := utils.DownloadVideoFromURL(*request.VideoURL)
+		download := utils.DownloadVideoFromURL
+		if request.SourceGIF {
+			download = utils.DownloadGIFFromURL
+		}
+		videoBytes, fileName, errDownload := download(*request.VideoURL)
+		if request.SourceGIF {
+			if http.DetectContentType(videoBytes) != "image/gif" {
+				return response, fmt.Errorf("expected GIF")
+			}
+			fileName = ".gif"
+		}
 		if errDownload != nil {
 			return response, pkgError.InternalServerError(fmt.Sprintf("failed to download video from URL %v", errDownload))
 		}
@@ -817,9 +832,20 @@ func (service serviceSend) SendVideo(ctx context.Context, request domainSend.Vid
 		return response, pkgError.InternalServerError("ffmpeg not installed")
 	}
 
+	seek := "00:00:01.000"
+	if request.SourceGIF {
+		input := oriVideoPath
+		defer os.Remove(input)
+		oriVideoPath = filepath.Join(config.PathSendItems, generateUUID+"-gif.mp4")
+		defer os.Remove(oriVideoPath)
+		if err := convertCommunityGIF(ctx, input, oriVideoPath); err != nil {
+			return response, err
+		}
+		seek = "00:00:00.000"
+	}
 	// Generate thumbnail using ffmpeg
 	thumbnailVideoPath := fmt.Sprintf("%s/%s", config.PathSendItems, generateUUID+".png")
-	cmdThumbnail := exec.Command("ffmpeg", "-i", oriVideoPath, "-ss", "00:00:01.000", "-vframes", "1", thumbnailVideoPath)
+	cmdThumbnail := exec.Command("ffmpeg", "-i", oriVideoPath, "-ss", seek, "-vframes", "1", thumbnailVideoPath)
 	err = cmdThumbnail.Run()
 	if err != nil {
 		return response, pkgError.InternalServerError(fmt.Sprintf("failed to create thumbnail %v", err))

@@ -3,6 +3,7 @@ package send
 import "mime/multipart"
 
 type VideoRequest struct {
+	SourceGIF bool `json:"-" form:"-"`
 	BaseRequest
 	Caption        string                `json:"caption" form:"caption"`
 	ReplyMessageID *string               `json:"reply_message_id" form:"reply_message_id"`
