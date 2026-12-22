@@ -826,43 +826,31 @@ func (service serviceSend) SendVideo(ctx context.Context, request domainSend.Vid
 		return response, pkgError.ValidationError("either Video or VideoURL must be provided")
 	}
 
+	deletedItems = append(deletedItems, oriVideoPath)
+
 	// Check if ffmpeg is installed
 	_, err = exec.LookPath("ffmpeg")
 	if err != nil {
 		return response, pkgError.InternalServerError("ffmpeg not installed")
 	}
 
-	seek := "00:00:01.000"
 	if request.SourceGIF {
 		input := oriVideoPath
-		defer os.Remove(input)
 		oriVideoPath = filepath.Join(config.PathSendItems, generateUUID+"-gif.mp4")
 		defer os.Remove(oriVideoPath)
 		if err := convertCommunityGIF(ctx, input, oriVideoPath); err != nil {
 			return response, err
 		}
-		seek = "00:00:00.000"
 	}
-	// Generate thumbnail using ffmpeg
-	thumbnailVideoPath := fmt.Sprintf("%s/%s", config.PathSendItems, generateUUID+".png")
-	cmdThumbnail := exec.Command("ffmpeg", "-i", oriVideoPath, "-ss", seek, "-vframes", "1", thumbnailVideoPath)
-	err = cmdThumbnail.Run()
+	resizedImage, err := videoThumbnailFrame(ctx, oriVideoPath, request.SourceGIF)
 	if err != nil {
-		return response, pkgError.InternalServerError(fmt.Sprintf("failed to create thumbnail %v", err))
+		return response, pkgError.InternalServerError(fmt.Sprintf("failed to create video thumbnail: %v", err))
 	}
-
-	// Resize Thumbnail
-	srcImage, err := imaging.Open(thumbnailVideoPath)
-	if err != nil {
-		return response, pkgError.InternalServerError(fmt.Sprintf("Failed to open generated video thumbnail image '%s': %v. Possible causes: file not found, unsupported format, or permission denied.", thumbnailVideoPath, err))
-	}
-	resizedImage := imaging.Resize(srcImage, 100, 0, imaging.Lanczos)
 	thumbnailResizeVideoPath := fmt.Sprintf("%s/thumbnails-%s", config.PathSendItems, generateUUID+".png")
 	if err = imaging.Save(resizedImage, thumbnailResizeVideoPath); err != nil {
 		return response, pkgError.InternalServerError(fmt.Sprintf("failed to save thumbnail %v", err))
 	}
 
-	deletedItems = append(deletedItems, thumbnailVideoPath)
 	deletedItems = append(deletedItems, thumbnailResizeVideoPath)
 	videoThumbnail = thumbnailResizeVideoPath
 
@@ -900,7 +888,6 @@ func (service serviceSend) SendVideo(ctx context.Context, request domainSend.Vid
 	} else {
 		videoPath = oriVideoPath
 	}
-	deletedItems = append(deletedItems, oriVideoPath)
 
 	//Send to WA server
 	dataWaVideo, err := os.ReadFile(videoPath)
